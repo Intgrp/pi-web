@@ -1,5 +1,8 @@
-# syntax=docker/dockerfile:1
-FROM node:22-bookworm-slim AS build
+# Base image, overridable for China-network builds (pass PI_WEB_NODE_IMAGE
+# through compose). Defaults to a docker.io mirror; set it to
+# "node:22-bookworm-slim" where docker.io is reachable directly.
+ARG NODE_IMAGE=dockerproxy.net/library/node:22-bookworm-slim
+FROM ${NODE_IMAGE} AS build
 
 WORKDIR /app
 
@@ -14,7 +17,8 @@ RUN npm run build
 # What the npm package holds, as `files` in package.json: no build cache, no dev dependencies.
 RUN rm -rf .next/cache && find .next -name '*.js.map' -delete && npm prune --omit=dev
 
-FROM node:22-bookworm-slim AS runtime
+ARG NODE_IMAGE
+FROM ${NODE_IMAGE} AS runtime
 ENV NODE_ENV=production \
     HOME=/home/node \
     PORT=30141 \
@@ -27,7 +31,8 @@ ENV NODE_ENV=production \
 # installed; apt verifies packages via GPG signatures instead. This is the
 # same scheme kkFileView's own base image uses.
 # Packages: git is used by project tools; bash by the agent's shell tool and
-# terminal; curl for scripting; docker.io for the docker CLI; python3 with
+# terminal; openssh-client gives git its ssh transport plus ssh-keygen and
+# ssh-keyscan; curl for scripting; docker.io for the docker CLI; python3 with
 # pip/venv for python scripting; npm is upgraded over the image's bundled one
 # to fix an edgesOut bug.
 RUN set -e; \
@@ -42,11 +47,14 @@ RUN set -e; \
             /etc/apt/sources.list; \
     fi && \
     apt-get update && apt-get install -y --no-install-recommends \
-      bash ca-certificates git curl docker.io python3 python3-pip python3-venv \
+      bash ca-certificates git openssh-client curl docker.io python3 python3-pip python3-venv \
     && rm -rf /var/lib/apt/lists/* \
     && npm install -g npm@12.2.2 \
     && mkdir -p /home/node/.pi/agent /home/node/.agents/skills /home/node/pi-cwd \
     && chown -R node:node /home/node/.pi /home/node/.agents /home/node/pi-cwd
+
+# pi-web's web terminal opens $SHELL
+ENV SHELL=/bin/bash
 
 WORKDIR /app
 COPY --from=build --chown=node:node /app/bin ./bin
